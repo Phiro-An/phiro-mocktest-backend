@@ -139,8 +139,8 @@ One asset:
 ## Infrastructure
 
 - **CORS**: `allow_origins=["*"]`, no credentials, `expose_headers=["Retry-After"]`. Candidates deploy their frontends to Vercel/Netlify.
-- **Rate limiting** (slowapi) applies to `/api/*` only. Never apply it to `/img/*`: the thumbnail grid loads hundreds of images per scroll.
-- **Delay** is middleware applied to `/api/*` only, using `await asyncio.sleep`, never `time.sleep`.
+- **Rate limiting** (small in-memory middleware in `app/middleware.py`, per IP, sliding window) applies to `/api/*` only. Never apply it to `/img/*`: the thumbnail grid loads hundreds of images per scroll.
+- **Delay** is a FastAPI dependency (`apply_delay` in `app/deps.py`) on every `/api` router (`dependencies=API_DEPENDENCIES` in `main.py`), using `await asyncio.sleep`, never `time.sleep`.
 - Public HTTPS deployment goes on a host **without cold starts** (Fly.io, Railway, or a VPS + Caddy). The deployment uses the same image library as the Docker setup.
 
 ## Testing

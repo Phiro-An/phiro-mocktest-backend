@@ -18,7 +18,9 @@ def library_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def settings(library_dir: Path) -> Settings:
     # _env_file=None: a local .env must never leak into tests.
-    return Settings(_env_file=None, asset_dir=library_dir, asset_count=500)  # type: ignore[call-arg]
+    return Settings(  # type: ignore[call-arg]
+        _env_file=None, asset_dir=library_dir, asset_count=500, rate_limit="10000/minute"
+    )
 
 
 @pytest.fixture

@@ -6,11 +6,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import Settings
+from app.config import Settings, parse_rate_limit
 from app.config import settings as default_settings
 from app.data import load_library
+from app.deps import API_DEPENDENCIES
 from app.errors import register_error_handlers
-from app.middleware import ApiNoStoreMiddleware
+from app.middleware import ApiNoStoreMiddleware, ApiRateLimitMiddleware
 from app.routers import assets, frames, images
 from app.schemas import HealthResponse
 
@@ -33,7 +34,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = app_settings
 
-    # Added first = innermost. CORS is added last so it wraps every response, errors included.
+    # Added first = innermost: rate limit, then no-store (so 429s get it too), then CORS
+    # outermost so it wraps every response, errors included.
+    limit, period, unit = parse_rate_limit(app_settings.rate_limit)
+    app.add_middleware(ApiRateLimitMiddleware, limit=limit, period=period, unit=unit)
     app.add_middleware(ApiNoStoreMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -55,9 +59,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def health(request: Request) -> HealthResponse:
         return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
-    app.include_router(assets.router)
-    app.include_router(frames.router)
-    app.include_router(images.router)
+    app.include_router(assets.router, dependencies=API_DEPENDENCIES)
+    app.include_router(frames.router, dependencies=API_DEPENDENCIES)
+    app.include_router(images.router)  # /img: no delay, no rate limit
     return app
 
 
