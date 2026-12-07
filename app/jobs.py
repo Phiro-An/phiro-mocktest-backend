@@ -1,4 +1,8 @@
-"""In-memory manager for simulated long-running jobs (/api/jobs), driven by asyncio tasks."""
+"""Manager for the simulated long-running jobs of `/api/jobs`.
+
+The manager keeps all jobs in memory. Each job runs as one asyncio task.
+A job does no real work. It only changes its status and progress over time.
+"""
 
 import asyncio
 import random
@@ -16,6 +20,11 @@ PROGRESS_STEPS = 100  # Number of progress updates in the running phase.
 
 
 class JobStatus(StrEnum):
+    """Status of a job. A job starts as `queued`.
+
+    Then it changes to `running`. At the end it changes to `done`, `failed` or `cancelled`.
+    """
+
     queued = "queued"
     running = "running"
     done = "done"
@@ -28,15 +37,27 @@ FINISHED_STATUSES = frozenset({JobStatus.done, JobStatus.failed, JobStatus.cance
 
 
 class JobNotFound(LookupError):
-    """No job has this ID, or the TTL purge removed it."""
+    """Error for an unknown job ID.
+
+    No job has this ID, or the TTL purge removed the job.
+    """
 
 
 class JobNotCancellable(Exception):
-    """The job is already finished (done, failed or cancelled)."""
+    """Error for a cancel request on a finished job.
+
+    The job status is already `done`, `failed` or `cancelled`.
+    """
 
 
 @dataclass(frozen=True)
 class Job:
+    """Snapshot of one job at one time.
+
+    This object does not change. The manager makes a new snapshot for each change.
+    `progress` is an integer from 0 to 100. `error` is always `None`, because jobs do not fail.
+    """
+
     id: str
     status: JobStatus
     progress: int
@@ -45,12 +66,24 @@ class Job:
 
 
 class JobManager:
+    """Starts, reads and cancels jobs, and removes old finished jobs.
+
+    Use one manager for each application. Run the application with one worker only.
+    Many jobs can run at the same time.
+    """
+
     def __init__(
         self,
         settings: Settings,
         clock: Clock | None = None,
         rng: random.Random | None = None,
     ) -> None:
+        """Make an empty manager.
+
+        `settings` gives the job duration, time scale and TTL.
+        `clock` gives the time. If you give no clock, the manager uses `SystemClock`.
+        `rng` selects the queued time of each job. Give a seeded source to get the same times.
+        """
         self._settings = settings
         self._clock = clock or SystemClock()
         self._rng = rng or random.Random()
@@ -59,7 +92,11 @@ class JobManager:
         self._finished_at: dict[str, float] = {}
 
     def create(self) -> Job:
-        """Start a new job. Call this from a running event loop."""
+        """Start a new job and return its first snapshot.
+
+        The new job is `queued` with progress 0. Call this method from a running event loop.
+        The method also removes old finished jobs first.
+        """
         self.purge()
         now = self._clock.time()
         job = Job(
@@ -79,6 +116,11 @@ class JobManager:
         return job
 
     def get(self, job_id: str) -> Job:
+        """Return the current snapshot of a job.
+
+        The method removes old finished jobs first.
+        If no job has this ID, the method raises `JobNotFound`.
+        """
         self.purge()
         try:
             return self._jobs[job_id]
@@ -86,7 +128,12 @@ class JobManager:
             raise JobNotFound(job_id) from None
 
     def cancel(self, job_id: str) -> Job:
-        """Cancel a queued or running job. A finished job raises JobNotCancellable."""
+        """Cancel a job and return its new snapshot.
+
+        A `queued` or `running` job changes to `cancelled`. Its progress stops.
+        If the job is finished, the method raises `JobNotCancellable`.
+        If no job has this ID, the method raises `JobNotFound`.
+        """
         job = self.get(job_id)
         if job.status in FINISHED_STATUSES:
             raise JobNotCancellable(job_id)
@@ -97,7 +144,11 @@ class JobManager:
         return self._jobs[job_id]
 
     def purge(self) -> int:
-        """Remove jobs that finished at least JOB_TTL_SECONDS ago. Return how many."""
+        """Remove the finished jobs that are old, and return their number.
+
+        A finished job is old when it finished `JOB_TTL_SECONDS` ago or more.
+        The method does not remove `queued` or `running` jobs.
+        """
         cutoff = self._clock.time() - self._settings.job_ttl_seconds
         expired = [
             job_id for job_id, finished_at in self._finished_at.items() if finished_at <= cutoff
@@ -108,6 +159,12 @@ class JobManager:
         return len(expired)
 
     async def _run(self, job_id: str, queued_seconds: float, running_seconds: float) -> None:
+        """Move one job through its lifecycle. The job task runs this method.
+
+        First the job waits in `queued`. Then it changes to `running`, and its progress
+        increases in steps. At the end it changes to `done` with progress 100.
+        A cancel request stops this method.
+        """
         await self._clock.sleep(queued_seconds)
         started = self._clock.time()
         self._update(job_id, status=JobStatus.running)
@@ -125,6 +182,11 @@ class JobManager:
     def _update(
         self, job_id: str, *, status: JobStatus | None = None, progress: int | None = None
     ) -> None:
+        """Change the status or progress of a job.
+
+        The method does not change a finished job. Progress does not decrease.
+        When the job finishes, the method records the time for the TTL purge.
+        """
         job = self._jobs[job_id]
         if job.status in FINISHED_STATUSES:
             return  # A finished job does not change again.
@@ -138,7 +200,10 @@ class JobManager:
             self._finished_at[job_id] = self._clock.time()
 
     async def aclose(self) -> None:
-        """Stop every job task. Call this at application shutdown."""
+        """Stop all job tasks and wait until they stop.
+
+        Call this method when the application stops.
+        """
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()

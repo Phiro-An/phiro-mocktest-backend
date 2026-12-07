@@ -33,7 +33,10 @@ class Settings(BaseSettings):
 
     @property
     def effective_job_duration_seconds(self) -> float:
-        """Total job duration (queued + running) after the time scale."""
+        """Return the total job duration in seconds, after the time scale.
+
+        The total includes the queued time and the running time.
+        """
         return self.job_duration_seconds * self.job_time_scale
 
 

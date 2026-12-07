@@ -1,6 +1,6 @@
-"""A manual clock for tests. Time moves only when a test calls `advance`.
+"""Manual clock for tests.
 
-Nothing sleeps for real.
+Time moves forward only when a test calls `advance`. No code waits for real.
 """
 
 import asyncio
@@ -12,21 +12,33 @@ START = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
 
 
 class FakeClock:
+    """Clock that a test controls. It has the same interface as `app.clock.Clock`."""
+
     def __init__(self, start: float = START) -> None:
+        """Make a clock that shows `start` seconds since the Unix epoch."""
         self._now = start
         self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
         self._seq = itertools.count()
 
     def time(self) -> float:
+        """Return the time of this clock in seconds since the Unix epoch."""
         return self._now
 
     async def sleep(self, seconds: float) -> None:
+        """Wait until `advance` moves the time past the deadline.
+
+        The deadline is the current time plus `seconds`.
+        """
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         heapq.heappush(self._sleepers, (self._now + max(seconds, 0.0), next(self._seq), future))
         await future
 
     async def advance(self, seconds: float) -> None:
-        """Move time forward. Wake each sleeper in deadline order and let it run."""
+        """Move the time forward by `seconds`.
+
+        The method wakes each waiting task in deadline order.
+        It sets the time to each deadline, then it lets the task run.
+        """
         target = self._now + seconds
         await _settle()
         while self._sleepers and self._sleepers[0][0] <= target:
@@ -40,6 +52,9 @@ class FakeClock:
 
 
 async def _settle() -> None:
-    # Give woken tasks some loop turns to run until their next sleep.
+    """Give the event loop some turns.
+
+    Each task that woke up runs until its next wait.
+    """
     for _ in range(10):
         await asyncio.sleep(0)

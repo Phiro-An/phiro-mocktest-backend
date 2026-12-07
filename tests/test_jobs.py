@@ -1,3 +1,8 @@
+"""Tests for `JobManager`: lifecycle, progress, cancel rules and TTL purge.
+
+All tests use `FakeClock`. No test waits for real.
+"""
+
 import random
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -13,11 +18,13 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 def anyio_backend() -> str:
+    """Run the async tests on asyncio only."""
     return "asyncio"
 
 
 @pytest.fixture
 def clock() -> FakeClock:
+    """Give a new fake clock that starts at `START`."""
     return FakeClock()
 
 
@@ -26,11 +33,18 @@ MakeManager = Callable[..., JobManager]
 
 @pytest.fixture
 async def make_manager(clock: FakeClock) -> AsyncIterator[MakeManager]:
-    """Make managers on the fake clock. Teardown stops their tasks, also when a test fails."""
+    """Give a function that makes managers on the fake clock.
+
+    Keyword arguments go to `Settings`. At teardown, the fixture stops the tasks
+    of each manager. It does this also when a test fails.
+    """
     managers: list[JobManager] = []
 
     def make(**settings: object) -> JobManager:
-        # The seeded random source gives a fixed queued time in 1-2 s.
+        """Make a manager with these settings and a seeded random source.
+
+        The seed gives the same queued time (1-2 s) in each test run.
+        """
         jobs = JobManager(Settings(**settings), clock=clock, rng=random.Random(0))
         managers.append(jobs)
         return jobs
@@ -42,7 +56,8 @@ async def make_manager(clock: FakeClock) -> AsyncIterator[MakeManager]:
 
 @pytest.fixture
 def manager(make_manager: MakeManager) -> JobManager:
-    return make_manager()  # 60 s total
+    """Give a manager with the default settings. Each job takes 60 s in total."""
+    return make_manager()
 
 
 async def test_new_job_is_queued_with_zero_progress(manager: JobManager) -> None:

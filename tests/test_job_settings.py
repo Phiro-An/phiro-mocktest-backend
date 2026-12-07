@@ -1,3 +1,5 @@
+"""Tests for the job settings: defaults, the 45-second floor and the time scale."""
+
 import pytest
 from pydantic import ValidationError
 
