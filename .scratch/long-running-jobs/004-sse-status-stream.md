@@ -3,7 +3,7 @@ title: 004 Live status stream over SSE
 type: wayfinder:task
 mode: AFK
 blocked-by: 001-job-manager
-status: open
+status: closed
 ---
 
 ## Question

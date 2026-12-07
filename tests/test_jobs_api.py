@@ -1,10 +1,12 @@
-"""Tests for the job endpoints `POST /api/jobs`, `GET /api/jobs/{job_id}` and
-`POST /api/jobs/{job_id}/cancel`.
+"""Tests for the job endpoints `POST /api/jobs`, `GET /api/jobs/{job_id}`,
+`POST /api/jobs/{job_id}/cancel` and `GET /api/jobs/{job_id}/events`.
 
 The tests send requests to the app through the HTTP interface.
 The app uses `FakeClock` and a small time scale. No test uses real time.
 """
 
+import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.types import Message, Receive, Scope, Send
 
 from app.config import Settings
 from app.jobs import JobStatus
@@ -236,6 +239,187 @@ async def test_cancel_an_unknown_job_returns_404_in_the_shared_error_format(
     """A request to cancel an unknown job ID returns 404 with the shared error body."""
     r = await client.post("/api/jobs/job_doesnotexist/cancel")
     assert r.status_code == 404
+    assert r.json() == {
+        "error": {"code": "not_found", "message": "No job has the ID 'job_doesnotexist'."}
+    }
+    assert r.headers["cache-control"] == "no-store"
+
+
+Event = tuple[str, dict[str, object]]  # (event name, JSON data)
+
+
+def parse_events(text: str) -> list[Event]:
+    """Split an SSE body into its events.
+
+    Return one `(event name, JSON data)` pair for each event, in the order of the stream.
+    """
+    events: list[Event] = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        fields = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+StreamTask = asyncio.Task[tuple[httpx.Response, str]]
+
+
+async def open_stream(api: FastAPI, job_id: str) -> StreamTask:
+    """Open the event stream of a job in a separate task, and return the task.
+
+    The httpx ASGI transport gives the response only after the stream closes.
+    For this reason, a small ASGI wrapper sets `started` when the app starts the response.
+    The function returns after that. Then the stream has its first state, and the test
+    can move the fake clock.
+    """
+    started = asyncio.Event()
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the request to the API, and set `started` when the response starts."""
+
+        async def send_and_mark(message: Message) -> None:
+            """Send the message to the client. Set `started` after the response start."""
+            await send(message)
+            if message["type"] == "http.response.start":
+                started.set()
+
+        await api(scope, receive, send_and_mark)
+
+    async def read() -> tuple[httpx.Response, str]:
+        """Open the stream and read its full body."""
+        transport = httpx.ASGITransport(app=app)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+            c.stream("GET", f"/api/jobs/{job_id}/events") as r,
+        ):
+            return r, "".join([chunk async for chunk in r.aiter_text()])
+
+    task = asyncio.create_task(read())
+    await asyncio.wait_for(started.wait(), timeout=5)
+    return task
+
+
+async def finish_stream(
+    task: StreamTask, clock: FakeClock, step: float
+) -> tuple[httpx.Response, list[Event]]:
+    """Move the fake clock until the stream closes, and return the response and its events.
+
+    The function moves the clock forward by `step` seconds at a time. It stops after
+    1000 steps, so a stream that does not close makes the test fail and does not stop
+    the test run.
+    """
+    for _ in range(1000):
+        if task.done():
+            break
+        await clock.advance(step)
+    assert task.done(), "The stream did not close."
+    response, text = task.result()
+    return response, parse_events(text)
+
+
+async def test_events_stream_a_job_from_queued_to_done(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """The stream sends the current state first, then each change, and closes after `done`.
+
+    The response is an event stream with `Cache-Control: no-store`.
+    All events are `status` events with the same body as `GET /api/jobs/{job_id}`.
+    The first event shows `queued` with progress 0. The statuses change in the order
+    `queued`, `running`, `done`. The progress increases at each event while the job runs,
+    so no two events are the same. The last event shows `done` with progress 100.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+
+    stream = await open_stream(api, job_id)
+    r, events = await finish_stream(stream, clock, step=job_seconds / 50)
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-store"
+    assert {name for name, _ in events} == {"status"}
+    bodies = [data for _, data in events]
+    assert set(bodies[0]) == {"job_id", "status", "progress", "created_at", "error"}
+    assert all(body["job_id"] == job_id for body in bodies)
+    assert (bodies[0]["status"], bodies[0]["progress"]) == ("queued", 0)
+    assert (bodies[-1]["status"], bodies[-1]["progress"]) == ("done", 100)
+
+    statuses = [body["status"] for body in bodies]
+    first_running = statuses.index("running")
+    assert statuses == (
+        ["queued"] * first_running + ["running"] * (len(statuses) - first_running - 1) + ["done"]
+    )
+    progress = [body["progress"] for body in bodies]
+    assert progress == sorted(progress)
+    assert len(events) > 10  # The stream shows progress while the job runs.
+    pairs = [(body["status"], body["progress"]) for body in bodies]
+    assert len(set(pairs)) == len(pairs)  # Each event shows a change.
+
+
+async def test_events_stream_closes_after_a_cancel(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A cancel request while the stream is open makes the stream send `cancelled` and close.
+
+    The last event is the same as the body of the cancel response.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    stream = await open_stream(api, job_id)
+    await clock.advance(job_seconds / 2)
+
+    cancelled = (await client.post(f"/api/jobs/{job_id}/cancel")).json()
+    _, events = await finish_stream(stream, clock, step=job_seconds / 50)
+
+    assert [data["status"] for _, data in events][-2:] == ["running", "cancelled"]
+    assert events[-1][1] == cancelled
+
+
+async def test_events_stream_closes_after_a_failure(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A job that changes to `failed` while the stream is open makes the stream close.
+
+    The last event shows `failed`. The simulation does not fail jobs. For this reason,
+    the test sets the `failed` status directly in the job manager.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    stream = await open_stream(api, job_id)
+    await clock.advance(job_seconds / 2)
+
+    api.state.jobs._update(job_id, status=JobStatus.failed)
+    _, events = await finish_stream(stream, clock, step=job_seconds / 50)
+
+    assert [data["status"] for _, data in events][-2:] == ["running", "failed"]
+
+
+async def test_events_for_a_finished_job_send_one_event_and_close(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A stream for a job that is already `done` sends one `done` event, then it closes."""
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(job_seconds * 2)
+    done = (await client.get(f"/api/jobs/{job_id}")).json()
+
+    stream = await open_stream(api, job_id)
+    _, events = await finish_stream(stream, clock, step=job_seconds / 50)
+
+    assert events == [("status", done)]
+
+
+async def test_events_for_an_unknown_job_returns_404_in_the_shared_error_format(
+    client: httpx.AsyncClient,
+) -> None:
+    """A request for the events of an unknown job ID returns 404 before the stream starts.
+
+    The body is JSON in the shared error format. It is not an event stream.
+    """
+    r = await client.get("/api/jobs/job_doesnotexist/events")
+    assert r.status_code == 404
+    assert r.headers["content-type"] == "application/json"
     assert r.json() == {
         "error": {"code": "not_found", "message": "No job has the ID 'job_doesnotexist'."}
     }

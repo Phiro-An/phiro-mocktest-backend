@@ -244,6 +244,26 @@ async def test_purge_keeps_active_jobs(make_manager: MakeManager, clock: FakeClo
     assert jobs.get(job.id).status is JobStatus.running
 
 
+async def test_watch_gives_the_finished_snapshot_after_a_purge(
+    make_manager: MakeManager, clock: FakeClock
+) -> None:
+    """A watcher gets the `done` snapshot also when the purge runs before it reads again.
+
+    The TTL is 0, so the purge can remove a job immediately after it finishes.
+    The purge must keep a job while a watcher reads it.
+    """
+    jobs = make_manager(job_ttl_seconds=0)
+    job = jobs.create()
+    snapshots = jobs.watch(job.id)
+    assert (await anext(snapshots)).status is JobStatus.queued
+
+    await clock.advance(60.01)
+    jobs.purge()
+
+    rest = [snapshot async for snapshot in snapshots]
+    assert (rest[-1].status, rest[-1].progress) == (JobStatus.done, 100)
+
+
 async def test_purge_returns_the_number_of_removed_jobs(
     make_manager: MakeManager, clock: FakeClock
 ) -> None:

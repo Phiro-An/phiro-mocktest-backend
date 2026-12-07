@@ -1,11 +1,14 @@
 """Endpoints for the simulated long-running jobs under `/api/jobs`."""
 
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Request
+from fastapi.responses import StreamingResponse
 
 from app.errors import ApiError, error_example
-from app.jobs import JobManager, JobNotCancellable, JobNotFound
+from app.jobs import Job, JobManager, JobNotCancellable, JobNotFound
 from app.schemas import JobCreatedResponse, JobCreateRequest, JobResponse
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -116,3 +119,69 @@ async def cancel_job(job_id: str, jobs: JobManagerDep) -> JobResponse:
             409, "conflict", f"The job '{job_id}' is already {e.status}. You cannot cancel it."
         ) from None
     return JobResponse.from_job(job)
+
+
+def format_status_event(job: Job) -> str:
+    """Make one SSE `status` event from a job snapshot.
+
+    The data line has the same JSON as the body of `GET /api/jobs/{job_id}`.
+    """
+    return f"event: status\ndata: {JobResponse.from_job(job).model_dump_json()}\n\n"
+
+
+EVENTS_EXAMPLE = (
+    "event: status\n"
+    'data: {"job_id":"job_3f9a1c2b7d4e","status":"running","progress":42,'
+    '"created_at":"2026-03-14T08:21:00Z","error":null}\n\n'
+)
+
+
+@router.get(
+    "/{job_id}/events",
+    response_class=StreamingResponse,
+    summary="Stream job status (SSE)",
+    description=(
+        "Stream the status of a job as Server-Sent Events (`text/event-stream`). "
+        "Each event has the name `status`. Its `data` is the same JSON as the body of "
+        "`GET /api/jobs/{job_id}`. The first event gives the current state. Then the "
+        "stream sends one event each time the status or the progress changes. "
+        "A running job sends about one event for each percent of progress. "
+        "The service closes the stream after the event for `done`, `failed` or `cancelled`. "
+        "A browser `EventSource` connects again when the stream closes. "
+        "Call `close()` when you receive a finished status. "
+        "For an unknown job ID, the response is 404 in JSON, and no stream starts."
+    ),
+    responses={
+        200: {
+            "description": "A stream of `status` events.",
+            "content": {"text/event-stream": {"example": EVENTS_EXAMPLE}},
+        },
+        404: JOB_NOT_FOUND_EXAMPLE,
+    },
+)
+async def stream_job_events(job_id: str, jobs: JobManagerDep) -> StreamingResponse:
+    """Stream the status of one job as Server-Sent Events.
+
+    This function reads the job before the stream starts.
+    If no job has this ID, the response is 404 in the shared error format.
+    The stream sends one event for each snapshot from `JobManager.watch`.
+    It closes after the finished snapshot.
+    """
+    try:
+        snapshots = jobs.watch(job_id)
+    except JobNotFound:
+        raise job_not_found(job_id) from None
+
+    async def events() -> AsyncIterator[str]:
+        """Change each job snapshot into one SSE event.
+
+        `aclosing` closes the watcher also when the client disconnects.
+        """
+        async with aclosing(snapshots):
+            async for job in snapshots:
+                yield format_status_event(job)
+
+    # `X-Accel-Buffering: no` tells a reverse proxy such as nginx to send each event now.
+    return StreamingResponse(
+        events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+    )

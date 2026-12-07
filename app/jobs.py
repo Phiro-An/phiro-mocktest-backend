@@ -7,6 +7,7 @@ A job does no real work. It only changes its status and progress over time.
 import asyncio
 import random
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -96,6 +97,10 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._finished_at: dict[str, float] = {}
+        # One event for each job that has a watcher. `_update` sets it, then removes it.
+        self._changed: dict[str, asyncio.Event] = {}
+        # Number of open watchers for each job. The purge does not remove a watched job.
+        self._watchers: dict[str, int] = {}
 
     def create(self) -> Job:
         """Start a new job and return its first snapshot.
@@ -149,15 +154,52 @@ class JobManager:
         self._update(job_id, status=JobStatus.cancelled)
         return self._jobs[job_id]
 
+    def watch(self, job_id: str) -> AsyncIterator[Job]:
+        """Return an async iterator that gives the snapshots of a job.
+
+        This method reads the current snapshot immediately. If no job has this ID,
+        the method raises `JobNotFound` before the iteration starts.
+        The iterator gives the current snapshot first. Then it gives a new snapshot
+        each time the status or the progress changes. After a finished snapshot
+        (`done`, `failed` or `cancelled`), the iterator stops.
+        If the reader is slow, the iterator skips to the latest snapshot.
+        """
+        return self._watch(self.get(job_id))
+
+    async def _watch(self, first: Job) -> AsyncIterator[Job]:
+        """Give `first`, then each changed snapshot, until the job is finished.
+
+        While this iterator is open, the purge keeps the job.
+        """
+        job_id = first.id
+        self._watchers[job_id] = self._watchers.get(job_id, 0) + 1
+        try:
+            last = first
+            yield last
+            while last.status not in FINISHED_STATUSES:
+                current = self._jobs[job_id]
+                if (current.status, current.progress) == (last.status, last.progress):
+                    await self._changed.setdefault(job_id, asyncio.Event()).wait()
+                    continue
+                last = current
+                yield last
+        finally:
+            self._watchers[job_id] -= 1
+            if not self._watchers[job_id]:
+                del self._watchers[job_id]
+
     def purge(self) -> int:
         """Remove the finished jobs that are old, and return their number.
 
         A finished job is old when it finished `JOB_TTL_SECONDS` ago or more.
         The method does not remove `queued` or `running` jobs.
+        It also does not remove a job that a `watch` iterator reads. A later purge removes it.
         """
         cutoff = self._clock.time() - self._settings.job_ttl_seconds
         expired = [
-            job_id for job_id, finished_at in self._finished_at.items() if finished_at <= cutoff
+            job_id
+            for job_id, finished_at in self._finished_at.items()
+            if finished_at <= cutoff and job_id not in self._watchers
         ]
         for job_id in expired:
             del self._finished_at[job_id]
@@ -204,6 +246,9 @@ class JobManager:
         self._jobs[job_id] = job
         if job.status in FINISHED_STATUSES:
             self._finished_at[job_id] = self._clock.time()
+        changed = self._changed.pop(job_id, None)
+        if changed is not None:
+            changed.set()  # Wake the watchers of this job.
 
     async def aclose(self) -> None:
         """Stop all job tasks and wait until they stop.
