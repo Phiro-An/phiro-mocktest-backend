@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Message, Receive, Scope, Send
 
 from app.config import Settings
@@ -60,6 +61,31 @@ async def client(api: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=api)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+async def read_job(client: httpx.AsyncClient, job_id: str) -> dict[str, object]:
+    """Read one job with a GET request and return the response body."""
+    r = await client.get(f"/api/jobs/{job_id}")
+    assert r.status_code == 200
+    return r.json()
+
+
+def assert_lifecycle(bodies: list[dict[str, object]]) -> None:
+    """Make sure that a list of job bodies shows one full job lifecycle.
+
+    The statuses must come in the order `queued`, `running`, `done`.
+    The progress must never decrease. Only the last body shows progress 100.
+    """
+    statuses = [body["status"] for body in bodies]
+    assert statuses[0] == "queued"
+    first_running = statuses.index("running")
+    assert statuses == (
+        ["queued"] * first_running + ["running"] * (len(statuses) - first_running - 1) + ["done"]
+    )
+    progress = [body["progress"] for body in bodies]
+    assert progress == sorted(progress)
+    assert progress[-1] == 100
+    assert all(p < 100 for p in progress[:-1])
 
 
 async def test_post_returns_202_and_a_job_id(client: httpx.AsyncClient) -> None:
@@ -119,22 +145,18 @@ async def test_get_shows_progress_over_time(
     job_seconds = make_settings(tmp_path).effective_job_duration_seconds
     job_id = (await client.post("/api/jobs")).json()["job_id"]
 
-    async def read() -> dict[str, object]:
-        """Read the job with a GET request and return the response body."""
-        return (await client.get(f"/api/jobs/{job_id}")).json()
-
     await clock.advance(job_seconds / 2)
-    middle = await read()
+    middle = await read_job(client, job_id)
     assert middle["status"] == "running"
     assert 0 < middle["progress"] < 100
 
     await clock.advance(job_seconds / 4)
-    later = await read()
+    later = await read_job(client, job_id)
     assert later["status"] == "running"
     assert middle["progress"] < later["progress"] < 100
 
     await clock.advance(job_seconds)
-    done = await read()
+    done = await read_job(client, job_id)
     assert done["status"] == "done"
     assert done["progress"] == 100
     assert done["error"] is None
@@ -343,15 +365,7 @@ async def test_events_stream_a_job_from_queued_to_done(
     assert set(bodies[0]) == {"job_id", "status", "progress", "created_at", "error"}
     assert all(body["job_id"] == job_id for body in bodies)
     assert (bodies[0]["status"], bodies[0]["progress"]) == ("queued", 0)
-    assert (bodies[-1]["status"], bodies[-1]["progress"]) == ("done", 100)
-
-    statuses = [body["status"] for body in bodies]
-    first_running = statuses.index("running")
-    assert statuses == (
-        ["queued"] * first_running + ["running"] * (len(statuses) - first_running - 1) + ["done"]
-    )
-    progress = [body["progress"] for body in bodies]
-    assert progress == sorted(progress)
+    assert_lifecycle(bodies)
     assert len(events) > 10  # The stream shows progress while the job runs.
     pairs = [(body["status"], body["progress"]) for body in bodies]
     assert len(set(pairs)) == len(pairs)  # Each event shows a change.
@@ -424,3 +438,143 @@ async def test_events_for_an_unknown_job_returns_404_in_the_shared_error_format(
         "error": {"code": "not_found", "message": "No job has the ID 'job_doesnotexist'."}
     }
     assert r.headers["cache-control"] == "no-store"
+
+
+async def test_poll_a_job_until_it_is_done(
+    client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A client starts a job, then reads it again and again until the status is `done`.
+
+    The test moves the fake clock by a small step before each read.
+    The statuses come in the order `queued`, `running`, `done`.
+    The progress never decreases. Only the last read shows progress 100.
+    The test stops after 1000 reads, so a job that does not finish makes the test fail.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+
+    reads = [await read_job(client, job_id)]
+    for _ in range(1000):
+        if reads[-1]["status"] == "done":
+            break
+        await clock.advance(job_seconds / 20)
+        reads.append(await read_job(client, job_id))
+    assert reads[-1]["status"] == "done", "The job did not finish."
+    assert_lifecycle(reads)
+
+
+async def test_several_jobs_run_at_the_same_time(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """Three jobs run at the same time. Each job has its own progress.
+
+    The jobs start at different times, so an older job has more progress.
+    The test cancels the middle job while all three jobs run, and while a stream
+    reads each job. The cancelled job and its stream stop at `cancelled`.
+    The other two jobs continue. Their streams close after `done`, and their
+    progress is 100.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    first = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(job_seconds / 4)
+    second = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(job_seconds / 4)
+    third = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(job_seconds / 4)
+    assert len({first, second, third}) == 3
+
+    jobs = [await read_job(client, job_id) for job_id in (first, second, third)]
+    assert [job["status"] for job in jobs] == ["running"] * 3
+    assert jobs[0]["progress"] > jobs[1]["progress"] > jobs[2]["progress"] > 0
+
+    streams = [await open_stream(api, job_id) for job_id in (first, second, third)]
+    cancelled = (await client.post(f"/api/jobs/{second}/cancel")).json()
+    assert cancelled["status"] == "cancelled"
+    assert (await read_job(client, first))["status"] == "running"
+    assert (await read_job(client, third))["status"] == "running"
+
+    results = [await finish_stream(s, clock, step=job_seconds / 50) for s in streams]
+    last_events = [events[-1][1] for _, events in results]
+    assert [(e["job_id"], e["status"]) for e in last_events] == [
+        (first, "done"),
+        (second, "cancelled"),
+        (third, "done"),
+    ]
+
+    assert (await read_job(client, first))["progress"] == 100
+    assert await read_job(client, second) == cancelled
+    assert (await read_job(client, third))["progress"] == 100
+
+
+async def test_all_job_errors_use_the_shared_error_format(
+    api: FastAPI, client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """The 404, 409, 422 and 429 responses all have the same body format.
+
+    The body is `{"error": {"code": "...", "message": "..."}}` with no other keys.
+    The app has no rate limiter yet. For this reason, the test adds a route
+    that raises a 429 error with `Retry-After`, as a rate limiter does.
+    The 429 response keeps the `Retry-After` header.
+    This test checks only the shared error handler. When you add a rate limiter,
+    make its 429 response use this handler, and test the real limiter here.
+    """
+
+    @api.get("/api/test-rate-limited")
+    async def rate_limited() -> None:
+        """Raise the 429 error that a rate limiter raises."""
+        raise StarletteHTTPException(429, "Too many requests.", headers={"Retry-After": "30"})
+
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(make_settings(tmp_path).effective_job_duration_seconds * 2)
+
+    responses = {
+        404: await client.get("/api/jobs/job_doesnotexist"),
+        409: await client.post(f"/api/jobs/{job_id}/cancel"),
+        422: await client.post("/api/jobs", json={"label": "x" * 101}),
+        429: await client.get("/api/test-rate-limited"),
+    }
+    codes = {404: "not_found", 409: "conflict", 422: "validation_error", 429: "rate_limited"}
+
+    for status_code, r in responses.items():
+        assert r.status_code == status_code
+        assert r.headers["content-type"] == "application/json"
+        assert r.headers["cache-control"] == "no-store"
+        body = r.json()
+        assert set(body) == {"error"}
+        assert set(body["error"]) == {"code", "message"}
+        assert body["error"]["code"] == codes[status_code]
+        assert body["error"]["message"]
+    assert responses[429].headers["retry-after"] == "30"
+    assert responses[429].json()["error"]["message"] == "Too many requests."
+
+
+async def test_service_job_with_the_minimum_duration_runs_for_45_seconds(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A service with the minimum job duration runs each job for 45 seconds.
+
+    The test sets `JOB_DURATION_SECONDS=45` in the environment.
+    The real service does not set `JOB_TIME_SCALE`, so the test removes it.
+    The app reads these settings from the environment.
+    The job is not `done` at 44.9 seconds. It is `done` at 45.1 seconds.
+    `tests/test_job_settings.py` makes sure that a lower value causes a validation error.
+    """
+    monkeypatch.setenv("JOB_DURATION_SECONDS", "45")
+    monkeypatch.delenv("JOB_TIME_SCALE", raising=False)
+    settings = Settings(_env_file=None, asset_dir=tmp_path / "assets")
+    assert settings.job_time_scale == 1.0
+    assert settings.effective_job_duration_seconds == 45
+
+    service = create_app(settings, clock=clock)
+    transport = httpx.ASGITransport(app=service)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            job_id = (await c.post("/api/jobs")).json()["job_id"]
+            await clock.advance(44.9)
+            before = await read_job(c, job_id)
+            assert before["status"] == "running"
+            assert before["progress"] < 100
+            await clock.advance(0.2)
+            assert (await read_job(c, job_id))["status"] == "done"
+    finally:
+        await service.state.jobs.aclose()

@@ -3,7 +3,7 @@ title: 005 Integration tests for jobs and concurrency
 type: wayfinder:task
 mode: AFK
 blocked-by: 002-start-and-read-endpoints, 003-cancel-endpoint, 004-sse-status-stream
-status: open
+status: closed
 ---
 
 ## Question

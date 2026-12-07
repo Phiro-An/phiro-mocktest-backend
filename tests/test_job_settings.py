@@ -16,7 +16,7 @@ def test_job_duration_defaults_to_60_seconds(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_job_duration_below_45_seconds_is_rejected() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="job_duration_seconds"):
         Settings(job_duration_seconds=44)
 
 
@@ -26,7 +26,7 @@ def test_job_duration_of_45_seconds_is_accepted() -> None:
 
 def test_job_duration_floor_applies_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JOB_DURATION_SECONDS", "30")
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="job_duration_seconds"):
         Settings()
 
 
