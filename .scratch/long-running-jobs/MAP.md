@@ -27,6 +27,7 @@ Working, tested endpoints in this repo that start, cancel, and monitor long-runn
 <!-- one line per closed ticket -->
 
 - 001: `app/jobs.py` holds the `JobManager`, with an injectable clock (`app/clock.py`). `failed` is in the enum only. The simulation does not fail jobs, and there is no failure rate. Purge is lazy: it runs on each `create`, `get` and `cancel` call. `JOB_TIME_SCALE` (0 < scale ≤ 1) is for tests only. It multiplies all job times, so it can bring a job below the 45 s floor.
+- 002: `app/routers/jobs.py` holds `POST /api/jobs` (202, `{job_id}`) and `GET /api/jobs/{job_id}`. The app keeps one `JobManager` in `app.state.jobs`. `create_app` accepts a `clock` for tests. `label` is validated (max 100 characters) but the service does not keep it. `error` is a string or `null`. Unknown ID gives 404 `not_found`. `error_example` in `app/errors.py` makes error examples for `/docs`.
 
 ## Not yet specified
 

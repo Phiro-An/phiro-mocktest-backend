@@ -3,7 +3,7 @@ title: 002 POST and GET job endpoints
 type: wayfinder:task
 mode: AFK
 blocked-by: 001-job-manager
-status: open
+status: closed
 ---
 
 ## Question
