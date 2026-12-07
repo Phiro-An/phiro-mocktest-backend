@@ -3,7 +3,7 @@ title: 003 POST cancel endpoint
 type: wayfinder:task
 mode: AFK
 blocked-by: 002-start-and-read-endpoints
-status: open
+status: closed
 ---
 
 ## Question

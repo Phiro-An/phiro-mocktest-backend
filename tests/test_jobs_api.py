@@ -1,4 +1,5 @@
-"""Tests for the job endpoints `POST /api/jobs` and `GET /api/jobs/{job_id}`.
+"""Tests for the job endpoints `POST /api/jobs`, `GET /api/jobs/{job_id}` and
+`POST /api/jobs/{job_id}/cancel`.
 
 The tests send requests to the app through the HTTP interface.
 The app uses `FakeClock` and a small time scale. No test uses real time.
@@ -13,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.config import Settings
+from app.jobs import JobStatus
 from app.main import create_app
 from tests.fake_clock import START, FakeClock
 
@@ -140,6 +142,99 @@ async def test_get_unknown_job_returns_404_in_the_shared_error_format(
 ) -> None:
     """A GET for an unknown job ID returns 404 with the shared error body."""
     r = await client.get("/api/jobs/job_doesnotexist")
+    assert r.status_code == 404
+    assert r.json() == {
+        "error": {"code": "not_found", "message": "No job has the ID 'job_doesnotexist'."}
+    }
+    assert r.headers["cache-control"] == "no-store"
+
+
+async def test_cancel_a_queued_job(
+    client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A request to cancel a `queued` job returns 200 with the job as `cancelled`.
+
+    Then time continues. A GET shows that the job stays `cancelled` with progress 0.
+    The job does not change to `running`.
+    """
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+
+    r = await client.post(f"/api/jobs/{job_id}/cancel")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["job_id"] == job_id
+    assert body["status"] == "cancelled"
+    assert body["progress"] == 0
+    assert body["error"] is None
+    assert r.headers["cache-control"] == "no-store"
+
+    await clock.advance(make_settings(tmp_path).effective_job_duration_seconds * 2)
+    assert (await client.get(f"/api/jobs/{job_id}")).json() == body
+
+
+async def test_cancel_a_running_job_stops_its_progress(
+    client: httpx.AsyncClient, clock: FakeClock, tmp_path: Path
+) -> None:
+    """A request to cancel a `running` job returns 200 with the job as `cancelled`.
+
+    Then time continues. The status stays `cancelled` and the progress does not change.
+    """
+    job_seconds = make_settings(tmp_path).effective_job_duration_seconds
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    await clock.advance(job_seconds / 2)
+    assert (await client.get(f"/api/jobs/{job_id}")).json()["status"] == "running"
+
+    r = await client.post(f"/api/jobs/{job_id}/cancel")
+    assert r.status_code == 200
+    cancelled = r.json()
+    assert cancelled["status"] == "cancelled"
+    assert 0 < cancelled["progress"] < 100
+
+    await clock.advance(job_seconds * 2)
+    assert (await client.get(f"/api/jobs/{job_id}")).json() == cancelled
+
+
+@pytest.mark.parametrize("finished", ["done", "failed", "cancelled"])
+async def test_cancel_a_finished_job_returns_409_in_the_shared_error_format(
+    api: FastAPI,
+    client: httpx.AsyncClient,
+    clock: FakeClock,
+    tmp_path: Path,
+    finished: str,
+) -> None:
+    """A request to cancel a `done`, `failed` or `cancelled` job returns 409.
+
+    The body uses the shared error format. The job does not change.
+    The simulation does not fail jobs. For this reason, the test sets the `failed`
+    status directly in the job manager.
+    """
+    job_id = (await client.post("/api/jobs")).json()["job_id"]
+    if finished == "done":
+        await clock.advance(make_settings(tmp_path).effective_job_duration_seconds * 2)
+    elif finished == "failed":
+        api.state.jobs._update(job_id, status=JobStatus.failed)
+    else:
+        assert (await client.post(f"/api/jobs/{job_id}/cancel")).status_code == 200
+    before = (await client.get(f"/api/jobs/{job_id}")).json()
+    assert before["status"] == finished
+
+    r = await client.post(f"/api/jobs/{job_id}/cancel")
+    assert r.status_code == 409
+    assert r.json() == {
+        "error": {
+            "code": "conflict",
+            "message": f"The job '{job_id}' is already {finished}. You cannot cancel it.",
+        }
+    }
+    assert r.headers["cache-control"] == "no-store"
+    assert (await client.get(f"/api/jobs/{job_id}")).json() == before
+
+
+async def test_cancel_an_unknown_job_returns_404_in_the_shared_error_format(
+    client: httpx.AsyncClient,
+) -> None:
+    """A request to cancel an unknown job ID returns 404 with the shared error body."""
+    r = await client.post("/api/jobs/job_doesnotexist/cancel")
     assert r.status_code == 404
     assert r.json() == {
         "error": {"code": "not_found", "message": "No job has the ID 'job_doesnotexist'."}

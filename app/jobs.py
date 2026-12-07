@@ -47,7 +47,13 @@ class JobNotCancellable(Exception):
     """Error for a cancel request on a finished job.
 
     The job status is already `done`, `failed` or `cancelled`.
+    `status` gives this finished status.
     """
+
+    def __init__(self, job_id: str, status: JobStatus) -> None:
+        """Keep the job ID and the finished status of the job."""
+        super().__init__(job_id)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -136,7 +142,7 @@ class JobManager:
         """
         job = self.get(job_id)
         if job.status in FINISHED_STATUSES:
-            raise JobNotCancellable(job_id)
+            raise JobNotCancellable(job_id, job.status)
         task = self._tasks.get(job_id)
         if task is not None:
             task.cancel()
