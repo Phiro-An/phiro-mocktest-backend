@@ -3,7 +3,7 @@ title: 001 Job manager and time settings
 type: wayfinder:task
 mode: AFK
 blocked-by: none
-status: open
+status: closed
 ---
 
 ## Question

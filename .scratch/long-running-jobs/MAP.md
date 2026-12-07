@@ -26,7 +26,7 @@ Working, tested endpoints in this repo that start, cancel, and monitor long-runn
 
 <!-- one line per closed ticket -->
 
-(none yet)
+- 001: `app/jobs.py` holds the `JobManager`, with an injectable clock (`app/clock.py`). `failed` is in the enum only. The simulation does not fail jobs, and there is no failure rate. Purge is lazy: it runs on each `create`, `get` and `cancel` call. `JOB_TIME_SCALE` (0 < scale ≤ 1) is for tests only. It multiplies all job times, so it can bring a job below the 45 s floor.
 
 ## Not yet specified
 
