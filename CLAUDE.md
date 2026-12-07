@@ -91,6 +91,10 @@ Every endpoint lives under `/api` and accepts `?delay=<ms>` (capped at `MAX_DELA
 | `POST /api/exports`                                  | Body `{"asset_ids": [...]}`. Returns 202 + `{job_id}`. Empty array, unknown IDs, or more than 100 IDs → 422.                                                                                            |
 | `GET /api/exports/{job_id}`                          | `{job_id, status, progress, asset_count, created_at, download_url, error}`.                                                                                                                             |
 | `DELETE /api/exports/{job_id}`                       | A `queued`/`running` job becomes `cancelled`. A finished job → 409.                                                                                                                                     |
+| `POST /api/jobs`                                     | Starts a simulated long-running job. Body is optional: `{"label": "..."}`, max 100 characters. Returns 202 + `{job_id}`. A label that is not valid → 422.                                              |
+| `GET /api/jobs/{job_id}`                             | `{job_id, status, progress, created_at, error}`. `status` is `queued`, `running`, `done`, `failed` or `cancelled`. `progress` is an integer 0–100 and never decreases. Unknown ID → 404.                 |
+| `POST /api/jobs/{job_id}/cancel`                     | A `queued`/`running` job becomes `cancelled`; returns the job in the same format as `GET`. A finished job → 409. Unknown ID → 404.                                                                      |
+| `GET /api/jobs/{job_id}/events`                      | Server-Sent Events (`text/event-stream`). Each event is `status`; its `data` is the same JSON as `GET /api/jobs/{job_id}`. The stream closes after a finished status. Unknown ID → 404 in JSON.          |
 | `GET /health`                                        | `{"status": "ok", "assets_loaded": N}`. No delay, no rate limit.                                                                                                                                        |
 
 One asset:
