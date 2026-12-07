@@ -9,7 +9,7 @@ from app.config import Settings
 def test_health(client: TestClient) -> None:
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "assets_loaded": 0}
+    assert r.json() == {"status": "ok", "assets_loaded": 500}
     assert r.headers.get("cache-control") != "no-store"
 
 

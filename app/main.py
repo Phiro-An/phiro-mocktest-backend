@@ -1,10 +1,14 @@
 """FastAPI app: CORS, middleware, error handlers, routers."""
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings
 from app.config import settings as default_settings
+from app.data import load_library
 from app.errors import register_error_handlers
 from app.middleware import ApiNoStoreMiddleware
 from app.schemas import HealthResponse
@@ -17,7 +21,15 @@ DESCRIPTION = (
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     app_settings = app_settings or default_settings
-    app = FastAPI(title="Phiro Mock API", version="0.1.0", description=DESCRIPTION)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.library = load_library(app_settings)  # raises LibraryError: startup fails
+        yield
+
+    app = FastAPI(
+        title="Phiro Mock API", version="0.1.0", description=DESCRIPTION, lifespan=lifespan
+    )
     app.state.settings = app_settings
 
     # Added first = innermost. CORS is added last so it wraps every response, errors included.
@@ -39,8 +51,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         description="Liveness check. No delay and no rate limit.",
         tags=["meta"],
     )
-    async def health() -> HealthResponse:
-        return HealthResponse(status="ok", assets_loaded=0)  # wired to data.py in the next step
+    async def health(request: Request) -> HealthResponse:
+        return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
     return app
 

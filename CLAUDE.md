@@ -53,7 +53,7 @@ app/
     exports.py       # POST/GET/DELETE /api/exports
     images.py        # GET /img/... serves image files
 scripts/
-  build_manifest.py  # resizes PNGs to one fixed resolution, writes manifest.json
+  build_manifest.py  # lists the library's PNGs and frames with their real sizes, writes manifest.json
   render_turntable.py# Blender script that renders the 36 360° frames
   export_frames.py   # exports the 36 360° frames as PNGs with a 1920 px long edge
 assets/              # asset image library (PNGs + manifest.json) — NOT committed, mounted by docker
@@ -63,7 +63,7 @@ tests/
 
 ## Data
 
-- **No database.** At startup, `data.py` reads `assets/manifest.json` (~200–300 PNGs with their real `width` and `height`), then generates 10,000 assets with `random.Random(SEED)` and keeps them in a list. Pagination, filtering and search all run on that list.
+- **No database.** At startup, `data.py` reads `assets/manifest.json` (3,000 PNGs (200×200) with their real `width` and `height`), then generates 10,000 assets with `random.Random(SEED)` and keeps them in a list. Pagination, filtering and search all run on that list.
 - The manifest covers only the PNGs at the top level of `assets/`; `assets/frames/` is never part of it.
 - **Must be deterministic**: the same `SEED` and the same manifest always produce the same data in the same order. Do not use the global `random`, `uuid4()` or `datetime.now()` when generating data.
 - IDs are `ast_00000` … `ast_09999`. Default sort: `created_at` descending, ties broken by `id`.
@@ -73,7 +73,7 @@ tests/
 
 ## Images
 
-- **Asset images**: PNG at one fixed resolution (long edge somewhere in 200–500 px, not decided yet; read it from config, never hardcode it). Candidates download the image library ZIP and extract it into `./assets`; `docker-compose.yml` mounts `./assets:/app/assets:ro`.
+- **Asset images**: PNG, 200×200 (sizes always come from the manifest, never hardcoded). Candidates download the image library ZIP and extract it into `./assets`; `docker-compose.yml` mounts `./assets:/app/assets:ro`.
 - Every asset gets its own URL, `/img/assets/{asset_id}.png`; the router maps `asset_id` to the source file via the manifest. Do not expose the source file names directly: if 10,000 items shared ~300 URLs, the browser would cache everything and virtual-scrolling performance would be judged unfairly.
 - **360° frames**: 36 frames at 0°, 10°, …, 350°, one PNG each with a 1920 px long edge (a frames-only setting, separate from the asset PNGs), served at `/img/frames/{product_id}/{index}.png`. The `width`/`height` returned come from the real frame files.
 - Static images return `Cache-Control: public, max-age=31536000, immutable` plus an `ETag`. JSON responses under `/api/*` return `Cache-Control: no-store`.

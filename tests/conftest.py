@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -6,13 +7,26 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.library import make_library
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> FastAPI:
-    return create_app(Settings(asset_dir=tmp_path / "assets"))
+def library_dir(tmp_path: Path) -> Path:
+    return make_library(tmp_path / "assets")
 
 
 @pytest.fixture
-def client(app: FastAPI) -> TestClient:
-    return TestClient(app)
+def settings(library_dir: Path) -> Settings:
+    # _env_file=None: a local .env must never leak into tests.
+    return Settings(_env_file=None, asset_dir=library_dir, asset_count=500)  # type: ignore[call-arg]
+
+
+@pytest.fixture
+def app(settings: Settings) -> FastAPI:
+    return create_app(settings)
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as c:  # runs startup, which loads the library
+        yield c
