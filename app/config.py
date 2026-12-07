@@ -1,9 +1,23 @@
 """Settings, read from environment variables (see CLAUDE.md for the meaning of each)."""
 
+import re
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_RATE = re.compile(r"^\s*(\d+)\s*/\s*(second|minute|hour|day)s?\s*$")
+_PERIODS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
+
+
+def parse_rate_limit(value: str) -> tuple[int, int, str]:
+    """'120/minute' -> (120, 60, 'minute')."""
+    match = _RATE.match(value.lower())
+    if match is None or int(match[1]) < 1:
+        raise ValueError(
+            "RATE_LIMIT must look like '120/minute' (units: second, minute, hour, day)"
+        )
+    return int(match[1]), _PERIODS[match[2]], match[2]
 
 
 class Settings(BaseSettings):
@@ -24,6 +38,12 @@ class Settings(BaseSettings):
     max_delay_ms: int = Field(10_000, ge=0)
     rate_limit: str = "120/minute"
     public_base_url: str = ""
+
+    @field_validator("rate_limit")
+    @classmethod
+    def _check_rate_limit(cls, value: str) -> str:
+        parse_rate_limit(value)
+        return value
 
     @model_validator(mode="after")
     def _default_frames_dir(self) -> "Settings":

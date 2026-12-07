@@ -55,7 +55,7 @@ app/
     exports.py       # POST/GET/DELETE /api/exports
     images.py        # GET /img/... serves image files
 scripts/
-  build_manifest.py  # resizes PNGs to one fixed resolution, writes manifest.json
+  build_manifest.py  # lists the library's PNGs and frames with their real sizes, writes manifest.json
   render_turntable.py# Blender script that renders the 36 360° frames
   export_frames.py   # exports the 36 360° frames as PNGs with a 1920 px long edge
 assets/              # asset image library (PNGs + manifest.json) — NOT committed, mounted by docker
@@ -65,7 +65,7 @@ tests/
 
 ## Data
 
-- **No database.** At startup, `data.py` reads `assets/manifest.json` (~200–300 PNGs with their real `width` and `height`), then generates 10,000 assets with `random.Random(SEED)` and keeps them in a list. Pagination, filtering and search all run on that list.
+- **No database.** At startup, `data.py` reads `assets/manifest.json` (3,000 PNGs (200×200) with their real `width` and `height`), then generates 10,000 assets with `random.Random(SEED)` and keeps them in a list. Pagination, filtering and search all run on that list.
 - The manifest covers only the PNGs at the top level of `assets/`; `assets/frames/` is never part of it.
 - **Must be deterministic**: the same `SEED` and the same manifest always produce the same data in the same order. Do not use the global `random`, `uuid4()` or `datetime.now()` when generating data.
 - IDs are `ast_00000` … `ast_09999`. Default sort: `created_at` descending, ties broken by `id`.
@@ -75,9 +75,9 @@ tests/
 
 ## Images
 
-- **Asset images**: PNG at one fixed resolution (long edge somewhere in 200–500 px, not decided yet; read it from config, never hardcode it). Candidates download the image library ZIP and extract it into `./assets`; `docker-compose.yml` mounts `./assets:/app/assets:ro`.
+- **Asset images**: PNG, 200×200 (sizes always come from the manifest, never hardcoded). Candidates download the image library ZIP and extract it into `./assets`; `docker-compose.yml` mounts `./assets:/app/assets:ro`.
 - Every asset gets its own URL, `/img/assets/{asset_id}.png`; the router maps `asset_id` to the source file via the manifest. Do not expose the source file names directly: if 10,000 items shared ~300 URLs, the browser would cache everything and virtual-scrolling performance would be judged unfairly.
-- **360° frames**: 36 frames at 0°, 10°, …, 350°, one PNG each with a 1920 px long edge (a frames-only setting, separate from the asset PNGs), served at `/img/frames/{product_id}/{index}.png`. The `width`/`height` returned come from the real frame files.
+- **360° frames**: 36 frames at 0°, 10°, …, 350°, one PNG each with a 1920 px long edge (a frames-only setting, separate from the asset PNGs). Every asset shows the same 36 frames (from `assets/frames/1/`), served per asset at `/img/frames/{asset_id}/{index}.png`, so each asset has its own frame URLs. The `width`/`height` returned come from the real frame files.
 - Static images return `Cache-Control: public, max-age=31536000, immutable` plus an `ETag`. JSON responses under `/api/*` return `Cache-Control: no-store`.
 
 ## API contract
@@ -87,7 +87,7 @@ Every endpoint lives under `/api` and accepts `?delay=<ms>` (capped at `MAX_DELA
 | Endpoint                                             | Notes                                                                                                                                                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/assets?cursor=&limit=&project=&status=&q=` | Returns `{items, next_cursor, total}`. `limit` defaults to 50, max 200. `total` is the count **after filtering**. `q` is case-insensitive and matches `name`. `next_cursor` is `null` on the last page. |
-| `GET /api/products/{id}/frames`                      | Returns 36 frames in angle order; each has `index`, `angle`, `url`, `width`, `height`. Unknown ID → 404.                                                                                                |
+| `GET /api/products/{id}/frames`                      | `{id}` is an asset id. Returns `{product_id, frames}`: 36 frames in angle order; each has `index`, `angle`, `url`, `width`, `height`. Unknown ID → 404.                                                 |
 | `POST /api/exports`                                  | Body `{"asset_ids": [...]}`. Returns 202 + `{job_id}`. Empty array, unknown IDs, or more than 100 IDs → 422.                                                                                            |
 | `GET /api/exports/{job_id}`                          | `{job_id, status, progress, asset_count, created_at, download_url, error}`.                                                                                                                             |
 | `DELETE /api/exports/{job_id}`                       | A `queued`/`running` job becomes `cancelled`. A finished job → 409.                                                                                                                                     |
@@ -145,8 +145,8 @@ One asset:
 ## Infrastructure
 
 - **CORS**: `allow_origins=["*"]`, no credentials, `expose_headers=["Retry-After"]`. Candidates deploy their frontends to Vercel/Netlify.
-- **Rate limiting** (slowapi) applies to `/api/*` only. Never apply it to `/img/*`: the thumbnail grid loads hundreds of images per scroll.
-- **Delay** is middleware applied to `/api/*` only, using `await asyncio.sleep`, never `time.sleep`.
+- **Rate limiting** (small in-memory middleware in `app/middleware.py`, per IP, sliding window) applies to `/api/*` only. Never apply it to `/img/*`: the thumbnail grid loads hundreds of images per scroll.
+- **Delay** is a FastAPI dependency (`apply_delay` in `app/deps.py`) on every `/api` router (`dependencies=API_DEPENDENCIES` in `main.py`), using `await asyncio.sleep`, never `time.sleep`.
 - Public HTTPS deployment goes on a host **without cold starts** (Fly.io, Railway, or a VPS + Caddy). The deployment uses the same image library as the Docker setup.
 
 ## Testing

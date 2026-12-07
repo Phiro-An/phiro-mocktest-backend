@@ -3,16 +3,30 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+<<<<<<< HEAD
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.clock import Clock
 from app.config import Settings
+=======
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import Settings, parse_rate_limit
+>>>>>>> feat-api
 from app.config import settings as default_settings
+from app.data import load_library
+from app.deps import API_DEPENDENCIES
 from app.errors import register_error_handlers
+<<<<<<< HEAD
 from app.jobs import JobManager
 from app.middleware import ApiNoStoreMiddleware
 from app.routers import jobs as jobs_router
+=======
+from app.middleware import ApiNoStoreMiddleware, ApiRateLimitMiddleware
+from app.routers import assets, frames, images
+>>>>>>> feat-api
 from app.schemas import HealthResponse
 
 DESCRIPTION = (
@@ -36,13 +50,22 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
     If you give no clock, the job manager uses the system clock.
     """
     app_settings = app_settings or default_settings
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.library = load_library(app_settings)  # raises LibraryError: startup fails
+        yield
+
     app = FastAPI(
         title="Phiro Mock API", version="0.1.0", description=DESCRIPTION, lifespan=lifespan
     )
     app.state.settings = app_settings
     app.state.jobs = JobManager(app_settings, clock=clock)
 
-    # Added first = innermost. CORS is added last so it wraps every response, errors included.
+    # Added first = innermost: rate limit, then no-store (so 429s get it too), then CORS
+    # outermost so it wraps every response, errors included.
+    limit, period, unit = parse_rate_limit(app_settings.rate_limit)
+    app.add_middleware(ApiRateLimitMiddleware, limit=limit, period=period, unit=unit)
     app.add_middleware(ApiNoStoreMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -61,10 +84,13 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
         description="Liveness check. No delay and no rate limit.",
         tags=["meta"],
     )
-    async def health() -> HealthResponse:
-        return HealthResponse(status="ok", assets_loaded=0)  # wired to data.py in the next step
+    async def health(request: Request) -> HealthResponse:
+        return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
     app.include_router(jobs_router.router)
+    app.include_router(assets.router, dependencies=API_DEPENDENCIES)
+    app.include_router(frames.router, dependencies=API_DEPENDENCIES)
+    app.include_router(images.router)  # /img: no delay, no rate limit
     return app
 
 
