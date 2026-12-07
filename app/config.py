@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     export_fail_rate: float = Field(0.2, ge=0.0, le=1.0)
     export_time_scale: float = Field(1.0, gt=0.0)
     export_ttl_seconds: int = Field(600, ge=0)
+    # Long-running jobs (/api/jobs). The service never runs a job shorter than 45 s.
+    job_duration_seconds: int = Field(60, ge=45)
+    # Test-only multiplier for all job times. It can bring a job below 45 s.
+    job_time_scale: float = Field(1.0, gt=0.0, le=1.0)
+    job_ttl_seconds: int = Field(600, ge=0)
     max_delay_ms: int = Field(10_000, ge=0)
     rate_limit: str = "120/minute"
     public_base_url: str = ""
@@ -25,6 +30,14 @@ class Settings(BaseSettings):
         if self.frames_dir is None:
             self.frames_dir = self.asset_dir / "frames"
         return self
+
+    @property
+    def effective_job_duration_seconds(self) -> float:
+        """Return the total job duration in seconds, after the time scale.
+
+        The total includes the queued time and the running time.
+        """
+        return self.job_duration_seconds * self.job_time_scale
 
 
 settings = Settings()

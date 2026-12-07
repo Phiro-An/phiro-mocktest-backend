@@ -51,6 +51,18 @@ def error_response(
     return JSONResponse(body.model_dump(), status_code=status_code, headers=headers)
 
 
+def error_example(description: str, code: str, message: str) -> dict[str, object]:
+    """Return an OpenAPI response entry with one error example.
+
+    Use it in the `responses` argument of a route, so `/docs` shows the error format.
+    """
+    return {
+        "model": ErrorResponse,
+        "description": description,
+        "content": {"application/json": {"example": {"error": {"code": code, "message": message}}}},
+    }
+
+
 def _validation_message(exc: RequestValidationError) -> str:
     parts: list[str] = []
     for err in exc.errors():
