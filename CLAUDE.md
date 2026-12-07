@@ -75,7 +75,7 @@ tests/
 
 - **Asset images**: PNG, 200×200 (sizes always come from the manifest, never hardcoded). Candidates download the image library ZIP and extract it into `./assets`; `docker-compose.yml` mounts `./assets:/app/assets:ro`.
 - Every asset gets its own URL, `/img/assets/{asset_id}.png`; the router maps `asset_id` to the source file via the manifest. Do not expose the source file names directly: if 10,000 items shared ~300 URLs, the browser would cache everything and virtual-scrolling performance would be judged unfairly.
-- **360° frames**: 36 frames at 0°, 10°, …, 350°, one PNG each with a 1920 px long edge (a frames-only setting, separate from the asset PNGs), served at `/img/frames/{product_id}/{index}.png`. The `width`/`height` returned come from the real frame files.
+- **360° frames**: 36 frames at 0°, 10°, …, 350°, one PNG each with a 1920 px long edge (a frames-only setting, separate from the asset PNGs). Every asset shows the same 36 frames (from `assets/frames/1/`), served per asset at `/img/frames/{asset_id}/{index}.png`, so each asset has its own frame URLs. The `width`/`height` returned come from the real frame files.
 - Static images return `Cache-Control: public, max-age=31536000, immutable` plus an `ETag`. JSON responses under `/api/*` return `Cache-Control: no-store`.
 
 ## API contract
@@ -85,7 +85,7 @@ Every endpoint lives under `/api` and accepts `?delay=<ms>` (capped at `MAX_DELA
 | Endpoint                                             | Notes                                                                                                                                                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/assets?cursor=&limit=&project=&status=&q=` | Returns `{items, next_cursor, total}`. `limit` defaults to 50, max 200. `total` is the count **after filtering**. `q` is case-insensitive and matches `name`. `next_cursor` is `null` on the last page. |
-| `GET /api/products/{id}/frames`                      | Returns 36 frames in angle order; each has `index`, `angle`, `url`, `width`, `height`. Unknown ID → 404.                                                                                                |
+| `GET /api/products/{id}/frames`                      | `{id}` is an asset id. Returns `{product_id, frames}`: 36 frames in angle order; each has `index`, `angle`, `url`, `width`, `height`. Unknown ID → 404.                                                 |
 | `POST /api/exports`                                  | Body `{"asset_ids": [...]}`. Returns 202 + `{job_id}`. Empty array, unknown IDs, or more than 100 IDs → 422.                                                                                            |
 | `GET /api/exports/{job_id}`                          | `{job_id, status, progress, asset_count, created_at, download_url, error}`.                                                                                                                             |
 | `DELETE /api/exports/{job_id}`                       | A `queued`/`running` job becomes `cancelled`. A finished job → 409.                                                                                                                                     |

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,23 @@ def test_invalid_manifest_fails(library_dir: Path, settings: Settings) -> None:
     (library_dir / "manifest.json").write_text("{}", encoding="utf-8")
     with pytest.raises(LibraryError, match="is invalid"):
         load_library(settings)
+
+
+def test_manifest_without_frames_fails(library_dir: Path, settings: Settings) -> None:
+    manifest_path = library_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["products"] = {}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(LibraryError, match="No 360° frames"):
+        load_library(settings)
+
+
+def test_every_asset_gets_the_frame_set(settings: Settings) -> None:
+    library = load_library(settings)
+    for asset in library.assets[:20]:
+        assert library.frames_for(asset.id) is library.products["1"]
+    assert library.frames_for("ast_99999") is None
+    assert library.frames_for("1") is None
 
 
 def test_missing_image_file_fails(library_dir: Path, settings: Settings) -> None:

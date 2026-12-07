@@ -52,3 +52,31 @@ class AssetPage(BaseModel):
     items: list[AssetOut]
     next_cursor: str | None
     total: int
+
+
+FRAME_EXAMPLE = {
+    "index": 0,
+    "angle": 0,
+    "url": "/img/frames/ast_00042/0.png",
+    "width": 1920,
+    "height": 1920,
+}
+
+
+class FrameOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"example": FRAME_EXAMPLE})
+
+    index: int
+    angle: int
+    url: str
+    width: int
+    height: int
+
+
+class ProductFrames(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"product_id": "ast_00042", "frames": [FRAME_EXAMPLE]}}
+    )
+
+    product_id: str
+    frames: list[FrameOut]

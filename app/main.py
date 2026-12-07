@@ -11,7 +11,7 @@ from app.config import settings as default_settings
 from app.data import load_library
 from app.errors import register_error_handlers
 from app.middleware import ApiNoStoreMiddleware
-from app.routers import assets, images
+from app.routers import assets, frames, images
 from app.schemas import HealthResponse
 
 DESCRIPTION = (
@@ -56,6 +56,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
     app.include_router(assets.router)
+    app.include_router(frames.router)
     app.include_router(images.router)
     return app
 

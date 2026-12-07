@@ -80,9 +80,19 @@ class Frame:
 class Library:
     assets: tuple[Asset, ...]  # default order: created_at descending, then id
     assets_by_id: dict[str, Asset]
-    products: dict[str, tuple[Frame, ...]]
+    products: dict[str, tuple[Frame, ...]]  # frame sets, keyed by folder name under FRAMES_DIR
     asset_dir: Path
     frames_dir: Path
+
+    def frames_for(self, asset_id: str) -> tuple[Frame, ...] | None:
+        """The 360° frames shown for an asset. Today every asset uses the same frame set.
+
+        With several frame sets, an asset gets set number (asset number % set count).
+        """
+        if asset_id not in self.assets_by_id:
+            return None
+        product_ids = sorted(self.products)
+        return self.products[product_ids[int(asset_id.removeprefix("ast_")) % len(product_ids)]]
 
 
 def load_manifest(asset_dir: Path, frames_dir: Path) -> Manifest:
@@ -100,6 +110,10 @@ def load_manifest(asset_dir: Path, frames_dir: Path) -> Manifest:
         manifest = Manifest.model_validate_json(path.read_bytes())
     except ValidationError as exc:
         raise LibraryError(f"{path} is invalid: {exc}") from exc
+    if not manifest.products:
+        raise LibraryError(
+            f"No 360° frames found under {frames_dir} (manifest {path}). Every asset needs them."
+        )
 
     missing = [img.file for img in manifest.images if not (asset_dir / img.file).is_file()]
     for product_id, frames in manifest.products.items():
