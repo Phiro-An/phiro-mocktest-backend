@@ -18,6 +18,9 @@ FAKE_IMAGES: dict[str, tuple[int, int]] = {
 }
 FRAME_SIZE = (8, 8)
 
+REAL_LIBRARY = Path(__file__).resolve().parents[1] / "assets"
+HAS_REAL_LIBRARY = (REAL_LIBRARY / MANIFEST_NAME).is_file()
+
 
 def write_png(path: Path, width: int, height: int) -> None:
     """Write a valid 8-bit grayscale PNG."""

@@ -144,6 +144,19 @@ def generate_assets(images: list[ManifestImage], count: int, seed: int) -> tuple
     return tuple(assets)
 
 
+def filter_assets(
+    assets: tuple[Asset, ...], project: str | None, status: str | None, q: str | None
+) -> list[Asset]:
+    """q must already be normalized (stripped, casefolded). Keeps the default order."""
+    return [
+        a
+        for a in assets
+        if (project is None or a.project == project)
+        and (status is None or a.status == status)
+        and (q is None or q in a.name.casefold())
+    ]
+
+
 def load_library(settings: Settings) -> Library:
     asset_dir = settings.asset_dir
     frames_dir = settings.frames_dir or asset_dir / "frames"

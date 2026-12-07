@@ -6,9 +6,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.data import PROJECTS, STATUSES, LibraryError, load_library
 from app.main import create_app
-from tests.library import FAKE_IMAGES, FRAME_SIZE
-
-REAL_LIBRARY = Path(__file__).resolve().parents[1] / "assets"
+from tests.library import FAKE_IMAGES, FRAME_SIZE, HAS_REAL_LIBRARY, REAL_LIBRARY
 
 
 def _settings(asset_dir: Path, **overrides: object) -> Settings:
@@ -93,9 +91,7 @@ def test_app_does_not_start_without_library(tmp_path: Path) -> None:
         pass
 
 
-@pytest.mark.skipif(
-    not (REAL_LIBRARY / "manifest.json").is_file(), reason="real image library not extracted"
-)
+@pytest.mark.skipif(not HAS_REAL_LIBRARY, reason="real image library not extracted")
 def test_real_library() -> None:
     library = load_library(_settings(REAL_LIBRARY))
     assert len(library.assets) == 10_000
