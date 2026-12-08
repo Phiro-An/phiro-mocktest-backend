@@ -27,9 +27,6 @@ class Settings(BaseSettings):
     frames_dir: Path | None = None  # default: <asset_dir>/frames
     seed: int = 42
     asset_count: int = Field(10_000, ge=1)
-    export_fail_rate: float = Field(0.2, ge=0.0, le=1.0)
-    export_time_scale: float = Field(1.0, gt=0.0)
-    export_ttl_seconds: int = Field(600, ge=0)
     # Long-running jobs (/api/jobs). The service never runs a job shorter than 45 s.
     job_duration_seconds: int = Field(60, ge=45)
     # Test-only multiplier for all job times. It can bring a job below 45 s.

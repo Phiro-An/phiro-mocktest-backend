@@ -3,43 +3,25 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-<<<<<<< HEAD
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from app.clock import Clock
-from app.config import Settings
-=======
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.clock import Clock
 from app.config import Settings, parse_rate_limit
->>>>>>> feat-api
 from app.config import settings as default_settings
 from app.data import load_library
 from app.deps import API_DEPENDENCIES
 from app.errors import register_error_handlers
-<<<<<<< HEAD
 from app.jobs import JobManager
-from app.middleware import ApiNoStoreMiddleware
-from app.routers import jobs as jobs_router
-=======
 from app.middleware import ApiNoStoreMiddleware, ApiRateLimitMiddleware
 from app.routers import assets, frames, images
->>>>>>> feat-api
+from app.routers import jobs as jobs_router
 from app.schemas import HealthResponse
 
 DESCRIPTION = (
     "Mock API for Phiro's frontend take-home test: a 10,000-asset photo gallery "
     "and a 360° product viewer. Every `/api/*` endpoint accepts `?delay=<ms>`."
 )
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Stop all job tasks when the application stops."""
-    yield
-    await app.state.jobs.aclose()
 
 
 def create_app(app_settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
@@ -53,8 +35,10 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Load the image library at startup; stop all job tasks at shutdown."""
         app.state.library = load_library(app_settings)  # raises LibraryError: startup fails
         yield
+        await app.state.jobs.aclose()
 
     app = FastAPI(
         title="Phiro Mock API", version="0.1.0", description=DESCRIPTION, lifespan=lifespan
@@ -87,9 +71,9 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
     async def health(request: Request) -> HealthResponse:
         return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
-    app.include_router(jobs_router.router)
     app.include_router(assets.router, dependencies=API_DEPENDENCIES)
     app.include_router(frames.router, dependencies=API_DEPENDENCIES)
+    app.include_router(jobs_router.router, dependencies=API_DEPENDENCIES)
     app.include_router(images.router)  # /img: no delay, no rate limit
     return app
 

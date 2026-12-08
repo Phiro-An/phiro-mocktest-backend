@@ -7,7 +7,7 @@ Backend giả lập (Mock Backend) dùng để kiểm thử frontend Phiro: 10.0
 Bạn cần cài đặt Docker Desktop.
 
 1. Tải ZIP thư viện hình ảnh từ Google Drive: https://drive.google.com/drive/u/0/folders/1-ndtBh9LZIKL2LDPncBwklS6FVm91qzO
-2. Giải nén vào thư mục gốc này, sao cho tồn tại file `./assets/manifest.json`  
+2. Giải nén vào thư mục gốc của dự án, sao cho tồn tại file `./assets/manifest.json`  
    (`./assets` chứa khoảng 3.000 file PNG, `manifest.json` và thư mục `frames/`).
 3. Khởi chạy API:
 
