@@ -3,30 +3,19 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-<<<<<<< HEAD
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from app.clock import Clock
-from app.config import Settings
-=======
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.clock import Clock
 from app.config import Settings, parse_rate_limit
->>>>>>> feat-api
 from app.config import settings as default_settings
 from app.data import load_library
 from app.deps import API_DEPENDENCIES
 from app.errors import register_error_handlers
-<<<<<<< HEAD
 from app.jobs import JobManager
-from app.middleware import ApiNoStoreMiddleware
-from app.routers import jobs as jobs_router
-=======
 from app.middleware import ApiNoStoreMiddleware, ApiRateLimitMiddleware
 from app.routers import assets, frames, images
->>>>>>> feat-api
+from app.routers import jobs as jobs_router
 from app.schemas import HealthResponse
 
 DESCRIPTION = (
