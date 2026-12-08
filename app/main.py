@@ -24,13 +24,6 @@ DESCRIPTION = (
 )
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Stop all job tasks when the application stops."""
-    yield
-    await app.state.jobs.aclose()
-
-
 def create_app(app_settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     """Make the FastAPI application.
 
@@ -42,8 +35,10 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Load the image library at startup; stop all job tasks at shutdown."""
         app.state.library = load_library(app_settings)  # raises LibraryError: startup fails
         yield
+        await app.state.jobs.aclose()
 
     app = FastAPI(
         title="Phiro Mock API", version="0.1.0", description=DESCRIPTION, lifespan=lifespan
@@ -76,9 +71,9 @@ def create_app(app_settings: Settings | None = None, clock: Clock | None = None)
     async def health(request: Request) -> HealthResponse:
         return HealthResponse(status="ok", assets_loaded=len(request.app.state.library.assets))
 
-    app.include_router(jobs_router.router)
     app.include_router(assets.router, dependencies=API_DEPENDENCIES)
     app.include_router(frames.router, dependencies=API_DEPENDENCIES)
+    app.include_router(jobs_router.router, dependencies=API_DEPENDENCIES)
     app.include_router(images.router)  # /img: no delay, no rate limit
     return app
 
